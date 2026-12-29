@@ -1,0 +1,117 @@
+//! Structured validation errors for multi-field validation.
+
+/// A single validation failure bound to a field name, machine code, and human message.
+pub struct FieldError {
+	pub field: String
+	pub code: String
+	pub message: String
+}
+
+def FieldError {
+	pub fun New(field: String, code: String, message: String) -> FieldError {
+		FieldError{ field: field; code: code; message: message }
+	}
+
+	pub fun ToString(self) -> String {
+		"${self.field} [${self.code}]: ${self.message}"
+	}
+}
+
+/// Ordered collection of structured field validation errors.
+pub struct ValidationErrors {
+	errors: List[FieldError]
+}
+
+def ValidationErrors {
+	pub fun New() -> ValidationErrors {
+		ValidationErrors{ errors: [] }
+	}
+
+	/// Appends a new error entry.
+	pub fun Add(var self, field: String, code: String, message: String) {
+		self.errors.Push(FieldError.New(field, code, message))
+	}
+
+	/// Appends an existing `FieldError`.
+	pub fun AddError(var self, err: FieldError) {
+		self.errors.Push(err)
+	}
+
+	/// Merges errors from `other`, optionally prefixing each field with `prefix.`.
+	pub fun Merge(var self, prefix: String, other: ValidationErrors) {
+		var i = 0
+		for i < other.errors.Len() {
+			if let .Some(err) = other.errors.Get(i) {
+				let fullField = if prefix.Len() > 0 {
+					"${prefix}.${err.field}"
+				} else {
+					err.field
+				}
+				self.errors.Push(FieldError.New(fullField, err.code, err.message))
+			}
+			i += 1
+		}
+	}
+
+	pub fun IsEmpty(self) -> Bool {
+		self.errors.Len() == 0
+	}
+
+	pub fun IsOk(self) -> Bool {
+		self.errors.Len() == 0
+	}
+
+	pub fun Len(self) -> I64 {
+		self.errors.Len()
+	}
+
+	pub fun Get(self, index: I64) -> ?FieldError {
+		self.errors.Get(index)
+	}
+
+	/// Returns a shallow copy of all collected errors.
+	pub fun All(self) -> List[FieldError] {
+		let out: List[FieldError] = []
+		var i = 0
+		for i < self.errors.Len() {
+			if let .Some(e) = self.errors.Get(i) {
+				out.Push(e)
+			}
+			i += 1
+		}
+		out
+	}
+
+	/// Returns all errors whose field matches `field`.
+	pub fun ForField(self, field: String) -> List[FieldError] {
+		let out: List[FieldError] = []
+		var i = 0
+		for i < self.errors.Len() {
+			if let .Some(e) = self.errors.Get(i) {
+				if e.field == field {
+					out.Push(e)
+				}
+			}
+			i += 1
+		}
+		out
+	}
+
+	pub fun ToString(self) -> String {
+		if self.errors.Len() == 0 {
+			return ""
+		}
+		let sb = StringBuilder.New()
+		var i = 0
+		for i < self.errors.Len() {
+			if i > 0 {
+				sb.Append("; ")
+			}
+			if let .Some(e) = self.errors.Get(i) {
+				sb.Append(e.ToString())
+			}
+			i += 1
+		}
+		sb.Build()
+	}
+}

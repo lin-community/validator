@@ -1,0 +1,165 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeCnId(prefix17: String) -> String {
+	let weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
+	let chars = "10X98765432"
+	var sum = 0
+	var i = 0
+	for i < 17 {
+		sum = sum + (prefix17.ByteAt(i) - b'0') as I64 * (weights.Get(i) ?? 0)
+		i += 1
+	}
+	let sb = StringBuilder.New()
+	sb.Append(prefix17)
+	sb.AppendByte(chars.ByteAt(sum % 11))
+	sb.Build()
+}
+
+fun MakeCnUscc(prefix17: String) -> String {
+	let alphabet = "0123456789ABCDEFGHJKLMNPQRTUWXY"
+	let weights = [1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28]
+	var sum = 0
+	var i = 0
+	for i < 17 {
+		let b = prefix17.ByteAt(i)
+		var idx = 0
+		var k = 0
+		for k < 31 {
+			if alphabet.ByteAt(k) == b {
+				idx = k
+				break
+			}
+			k += 1
+		}
+		sum = sum + idx * (weights.Get(i) ?? 0)
+		i += 1
+	}
+	let checkIdx = (31 - sum % 31) % 31
+	let sb = StringBuilder.New()
+	sb.Append(prefix17)
+	sb.AppendByte(alphabet.ByteAt(checkIdx))
+	sb.Build()
+}
+
+@Test
+fun TestNetworkAndIdentityRules(t: ^testing.Test) {
+	t.Assert(IsEmail("alice.smith+tag@sub.example.com"))
+	t.Assert(!IsEmail("alice..bob@example.com"))
+	t.Assert(!IsEmail("bad@-example.com"))
+	t.Assert(!IsEmail("no-at.example.com"))
+	t.Assert(!IsEmail("a@b.c"))
+
+	t.Assert(IsHttpUrl("https://example.com:8443/path?x=1"))
+	t.Assert(IsHttpUrl("http://127.0.0.1/health"))
+	t.Assert(!IsHttpUrl("javascript:alert(1)"))
+	t.Assert(!IsHttpUrl("ftp://example.com/file"))
+	t.Assert(!IsHttpUrl("https:///missing-host"))
+
+	t.Assert(IsIpv4("192.168.1.1"))
+	t.Assert(IsIpv4("0.0.0.0"))
+	t.Assert(!IsIpv4("256.0.0.1"))
+	t.Assert(!IsIpv4("192.168.01.1"))
+	t.Assert(!IsIpv4("1.2.3"))
+
+	t.Assert(IsIpv6("2001:0db8:85a3:0000:0000:8a2e:0370:7334"))
+	t.Assert(IsIpv6("::1"))
+	t.Assert(IsIpv6("2001:db8::1"))
+	t.Assert(IsIpv6("::ffff:192.0.2.128"))
+	t.Assert(!IsIpv6("2001:db8:::1"))
+	t.Assert(!IsIpv6("2001::db8::1"))
+	t.Assert(!IsIpv6("1:2:3:4:5:6:7:8:9"))
+
+	t.Assert(IsCidr("10.0.0.0/8"))
+	t.Assert(IsCidr("192.168.1.0/24"))
+	t.Assert(IsCidr("2001:db8::/32"))
+	t.Assert(!IsCidr("10.0.0.0/33"))
+	t.Assert(!IsCidr("2001:db8::/129"))
+	t.Assert(!IsCidr("10.0.0.0/08"))
+
+	t.Assert(IsUuid("550e8400-e29b-41d4-a716-446655440000"))
+	t.Assert(!IsUuid("550e8400-e29b-41d4-a716-44665544000g"))
+	t.Assert(!IsUuid("550e8400e29b41d4a716446655440000"))
+}
+
+@Test
+fun TestDateLuhnDecimalAndChinaRules(t: ^testing.Test) {
+	// Leap-year calendar checks
+	t.Assert(IsIsoDate("2024-02-29"))
+	t.Assert(IsIsoDate("2000-02-29"))
+	t.Assert(!IsIsoDate("1900-02-29"))
+	t.Assert(!IsIsoDate("2023-02-29"))
+	t.Assert(!IsIsoDate("2024-04-31"))
+	t.Assert(!IsIsoDate("2024-13-01"))
+
+	// Luhn test card numbers
+	t.Assert(IsLuhnCard("4532 0151 1283 0366"))
+	t.Assert(!IsLuhnCard("49927398716")) // only 11 digits (< 12)
+	t.Assert(IsLuhnCard("4532-0151-1283-0366"))
+	t.Assert(!IsLuhnCard("4532 0151 1283 0367"))
+
+	// Arbitrary-precision decimal range
+	t.Assert(InRangeDecimal("99.999999999999", "0.01", "100.00"))
+	t.Assert(!InRangeDecimal("100.000000000001", "0.01", "100.00"))
+	t.Assert(!InRangeDecimal("not-a-number", "0", "10"))
+
+	// China mobile
+	t.Assert(IsCnMobile("13800138000"))
+	t.Assert(IsCnMobile("19912345678"))
+	t.Assert(!IsCnMobile("12800138000"))
+	t.Assert(!IsCnMobile("1380013800"))
+
+	// GB 11643-1999 Resident ID 18
+	let validId = MakeCnId("11010519491231002")
+	t.Assert(IsCnResidentId18(validId))
+	// Lowercase 'x' accepted when checksum is X
+	t.Assert(IsCnResidentId18("11010519491231002x"))
+	// Bad checksum
+	t.Assert(!IsCnResidentId18("110105194912310020"))
+	// Bad province code (99)
+	t.Assert(!IsCnResidentId18(MakeCnId("99010519900101001")))
+	// Invalid leap-year birth date (2023-02-29)
+	t.Assert(!IsCnResidentId18(MakeCnId("11010520230229001")))
+	// Valid leap-year birth date (2000-02-29)
+	t.Assert(IsCnResidentId18(MakeCnId("11010520000229001")))
+
+	// GB 32100-2015 Unified Social Credit Code
+	let validUscc = MakeCnUscc("91350100M000100Y4")
+	t.Assert(IsCnUscc18(validUscc))
+	// Bad check digit
+	let wrongLast = if validUscc.ByteAt(17) == b'0' {
+		"1"
+	} else {
+		"0"
+	}
+	t.Assert(!IsCnUscc18(validUscc[0..17] + wrongLast))
+	// Forbidden letter 'O' in org code
+	t.Assert(!IsCnUscc18("91350100MO00100Y40"))
+
+	// Regex
+	t.Assert(MatchesRegex("order-2026-0042", "^order-[0-9]{4}-[0-9]{4}$"))
+	t.Assert(!MatchesRegex("order-26-42", "^order-[0-9]{4}-[0-9]{4}$"))
+}
+
+@Test
+fun TestComposableValidatorMultiErrorCollection(t: ^testing.Test) {
+	var v = Validator.New()
+	v.Required("name", "   ")
+	v.MinLen("bio", "hi", 5)
+	v.MaxLen("tag", "abcdef", 4)
+	v.RangeI64("age", 15, 18, 120)
+	v.RangeDecimal("amount", "10.50", "0.01", "100.00")
+	v.Email("email", "bad-email")
+	v.HttpUrl("website", "ftp://nope")
+	v.CnMobile("mobile", "110")
+
+	t.Assert(!v.IsValid())
+	let errs = v.Errors()
+	t.Equal(errs.Len(), 7)
+	t.Equal(errs.ForField("email").Len(), 1)
+	match v.Finish() {
+		.Ok(_) => t.Fail("expected validation errors")
+		.Err(e) => t.Assert(e.ToString().Len() > 0)
+	}
+}

@@ -1,0 +1,180 @@
+//! Composable multi-error `Validator` builder.
+
+import decimal
+import regex
+
+/// Field validator that accumulates all validation failures into `ValidationErrors`.
+pub struct Validator {
+	errors: ValidationErrors
+}
+
+def Validator {
+	/// Creates an empty validator.
+	pub fun New() -> Validator {
+		Validator{ errors: ValidationErrors.New() }
+	}
+
+	/// Validates that `value` is non-empty after ASCII whitespace trimming.
+	pub fun Required(var self, field: String, value: String) {
+		if !IsRequired(value) {
+			self.errors.Add(field, "required", "field must not be empty")
+		}
+	}
+
+	/// Validates that the UTF-8 character length of `value` is at least `min`.
+	pub fun MinLen(var self, field: String, value: String, min: I64) {
+		if !HasMinLen(value, min) {
+			self.errors.Add(field, "min_len", "length must be at least ${min}")
+		}
+	}
+
+	/// Validates that the UTF-8 character length of `value` is at most `max`.
+	pub fun MaxLen(var self, field: String, value: String, max: I64) {
+		if !HasMaxLen(value, max) {
+			self.errors.Add(field, "max_len", "length must be at most ${max}")
+		}
+	}
+
+	/// Validates that `value` lies in the inclusive integer range `[min, max]`.
+	pub fun RangeI64(var self, field: String, value: I64, min: I64, max: I64) {
+		if !InRangeI64(value, min, max) {
+			self.errors.Add(field, "range_i64", "value must be between ${min} and ${max}")
+		}
+	}
+
+	/// Validates that decimal string `value` lies in the inclusive range `[min, max]`.
+	pub fun RangeDecimal(var self, field: String, value: String, min: String, max: String) {
+		if !InRangeDecimal(value, min, max) {
+			self.errors.Add(field, "range_decimal", "decimal value must be between ${min} and ${max}")
+		}
+	}
+
+	/// Validates that `decimal.Decimal` `value` lies in the inclusive range `[min, max]`.
+	pub fun RangeDecimalVal(
+		var self,
+		field: String,
+		value: decimal.Decimal,
+		min: decimal.Decimal,
+		max: decimal.Decimal,
+	) {
+		if !InRangeDecimalVal(value, min, max) {
+			self.errors.Add(field, "range_decimal", "decimal value out of allowed range")
+		}
+	}
+
+	/// Validates an email address.
+	pub fun Email(var self, field: String, value: String) {
+		if !IsEmail(value) {
+			self.errors.Add(field, "email", "invalid email address")
+		}
+	}
+
+	/// Validates an absolute HTTP/HTTPS URL.
+	pub fun HttpUrl(var self, field: String, value: String) {
+		if !IsHttpUrl(value) {
+			self.errors.Add(field, "http_url", "invalid http/https URL")
+		}
+	}
+
+	/// Validates an IPv4 address.
+	pub fun Ipv4(var self, field: String, value: String) {
+		if !IsIpv4(value) {
+			self.errors.Add(field, "ipv4", "invalid IPv4 address")
+		}
+	}
+
+	/// Validates an IPv6 address.
+	pub fun Ipv6(var self, field: String, value: String) {
+		if !IsIpv6(value) {
+			self.errors.Add(field, "ipv6", "invalid IPv6 address")
+		}
+	}
+
+	/// Validates an IPv4 or IPv6 CIDR block.
+	pub fun Cidr(var self, field: String, value: String) {
+		if !IsCidr(value) {
+			self.errors.Add(field, "cidr", "invalid CIDR block")
+		}
+	}
+
+	/// Validates a canonical UUID string (`8-4-4-4-12`).
+	pub fun Uuid(var self, field: String, value: String) {
+		if !IsUuid(value) {
+			self.errors.Add(field, "uuid", "invalid UUID")
+		}
+	}
+
+	/// Validates an ISO-8601 date (`YYYY-MM-DD`).
+	pub fun IsoDate(var self, field: String, value: String) {
+		if !IsIsoDate(value) {
+			self.errors.Add(field, "iso_date", "invalid ISO date (YYYY-MM-DD)")
+		}
+	}
+
+	/// Validates a payment card number via the Luhn mod-10 checksum.
+	pub fun LuhnCard(var self, field: String, value: String) {
+		if !IsLuhnCard(value) {
+			self.errors.Add(field, "luhn_card", "invalid card number checksum")
+		}
+	}
+
+	/// Validates a Mainland China mobile phone number (`1[3-9]\d{9}`).
+	pub fun CnMobile(var self, field: String, value: String) {
+		if !IsCnMobile(value) {
+			self.errors.Add(field, "cn_mobile", "invalid China mobile number")
+		}
+	}
+
+	/// Validates an 18-digit Mainland China Resident ID (GB 11643-1999).
+	pub fun CnResidentId18(var self, field: String, value: String) {
+		if !IsCnResidentId18(value) {
+			self.errors.Add(field, "cn_resident_id_18", "invalid GB 11643-1999 resident ID")
+		}
+	}
+
+	/// Validates an 18-character China Unified Social Credit Code (GB 32100-2015).
+	pub fun CnUscc18(var self, field: String, value: String) {
+		if !IsCnUscc18(value) {
+			self.errors.Add(field, "cn_uscc_18", "invalid GB 32100-2015 USCC")
+		}
+	}
+
+	/// Validates that `value` matches the given linear-time regex pattern.
+	pub fun MatchesRegex(var self, field: String, value: String, pattern: String) {
+		if !MatchesRegex(value, pattern) {
+			self.errors.Add(field, "regex", "value does not match required pattern")
+		}
+	}
+
+	/// Validates that `value` matches a pre-compiled `regex.Regex`.
+	pub fun MatchesCompiled(var self, field: String, value: String, re: regex.Regex) {
+		if !MatchesCompiled(value, re) {
+			self.errors.Add(field, "regex", "value does not match required pattern")
+		}
+	}
+
+	/// Adds a custom boolean predicate check.
+	pub fun Check(var self, field: String, ok: Bool, code: String, message: String) {
+		if !ok {
+			self.errors.Add(field, code, message)
+		}
+	}
+
+	/// Returns all accumulated validation errors.
+	pub fun Errors(self) -> ValidationErrors {
+		self.errors
+	}
+
+	/// Returns `true` when zero errors have been recorded.
+	pub fun IsValid(self) -> Bool {
+		self.errors.IsEmpty()
+	}
+
+	/// Returns `.Ok(())` if valid, or `.Err(errors)` containing all collected failures.
+	pub fun Finish(self) -> Unit ! ValidationErrors {
+		if self.errors.IsEmpty() {
+			return .Ok(.())
+		}
+		.Err(self.errors)
+	}
+}

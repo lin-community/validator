@@ -1,0 +1,27 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchValidateCnResidentId18(b: ^testing.Bench) {
+	let sample = "11010519491231002X"
+	b.SetBytes(sample.Len())
+	b.Iter { =>
+		let ok = IsCnResidentId18(sample)
+		b.Keep(ok)
+	}
+}
+
+@Bench
+fun BenchValidateFormPipeline(b: ^testing.Bench) {
+	b.Iter { =>
+		var v = Validator.New()
+		v.Required("name", "Alice")
+		v.Email("email", "alice@example.com")
+		v.HttpUrl("site", "https://example.com")
+		v.CnMobile("mobile", "13800138000")
+		v.CnResidentId18("id", "11010519491231002X")
+		v.RangeDecimal("amount", "42.50", "0.01", "1000.00")
+		b.Keep(v.IsValid())
+	}
+}
