@@ -75,8 +75,56 @@ pub fun InRangeDecimalVal(value: decimal.Decimal, min: decimal.Decimal, max: dec
 	value.Cmp(min) != .Less && value.Cmp(max) != .Greater
 }
 
+fun IsStrictDecimalToken(s: String) -> Bool {
+	let n = s.Len()
+	if n == 0 {
+		return false
+	}
+	var i = 0
+	for i < n {
+		let b = s.ByteAt(i)
+		if b <= 0x20u8 || b >= 0x7Fu8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` if `s` contains no ASCII C0 control characters (`< 0x20`, incl. NUL/CR/LF/TAB) or DEL (`0x7F`).
+pub fun IsNoControlChars(s: String) -> Bool {
+	var i = 0
+	let n = s.Len()
+	for i < n {
+		let b = s.ByteAt(i)
+		if b < 0x20u8 || b == 0x7Fu8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` if `s` contains no NUL (`\0`), CR (`\r`), or LF (`\n`) bytes (CRLF/header-injection guard).
+pub fun IsNoCrlfOrNul(s: String) -> Bool {
+	var i = 0
+	let n = s.Len()
+	for i < n {
+		let b = s.ByteAt(i)
+		if b == 0x00u8 || b == 0x0Du8 || b == 0x0Au8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
 /// Parses `value`, `min`, and `max` as `decimal.Decimal` and checks inclusive range `[min, max]`.
+/// Rejects strings containing whitespace or control characters (fail-closed against CRLF/NUL injection).
 pub fun InRangeDecimal(value: String, min: String, max: String) -> Bool {
+	if !IsStrictDecimalToken(value) || !IsStrictDecimalToken(min) || !IsStrictDecimalToken(max) {
+		return false
+	}
 	let v = match decimal.Decimal.Parse(value) {
 		.Ok(d) => d
 		.Err(_) => return false
@@ -522,6 +570,29 @@ pub fun IsCnMobile(s: String) -> Bool {
 	}
 	var i = 2
 	for i < 11 {
+		if !IsAsciiDigit(s.ByteAt(i)) {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+/// Validates an ITU-T E.164 international phone number (`+[1-9][0-9]{6,14}`).
+pub fun IsE164Phone(s: String) -> Bool {
+	let n = s.Len()
+	if n < 8 || n > 16 {
+		return false
+	}
+	if s.ByteAt(0) != b'+' {
+		return false
+	}
+	let first = s.ByteAt(1)
+	if first < b'1' || first > b'9' {
+		return false
+	}
+	var i = 2
+	for i < n {
 		if !IsAsciiDigit(s.ByteAt(i)) {
 			return false
 		}

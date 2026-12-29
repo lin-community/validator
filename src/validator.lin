@@ -125,6 +125,27 @@ def Validator {
 		}
 	}
 
+	/// Validates an ITU-T E.164 international phone number (`+[1-9][0-9]{6,14}`).
+	pub fun E164Phone(var self, field: String, value: String) {
+		if !IsE164Phone(value) {
+			self.errors.Add(field, "e164_phone", "invalid E.164 phone number")
+		}
+	}
+
+	/// Validates that `value` contains no ASCII C0 control characters or DEL (`0x7F`).
+	pub fun NoControlChars(var self, field: String, value: String) {
+		if !IsNoControlChars(value) {
+			self.errors.Add(field, "control_char", "value must not contain control characters")
+		}
+	}
+
+	/// Validates that `value` contains no NUL, CR, or LF bytes.
+	pub fun NoCrlfOrNul(var self, field: String, value: String) {
+		if !IsNoCrlfOrNul(value) {
+			self.errors.Add(field, "crlf_or_nul", "value must not contain CR, LF, or NUL bytes")
+		}
+	}
+
 	/// Validates an 18-digit Mainland China Resident ID (GB 11643-1999).
 	pub fun CnResidentId18(var self, field: String, value: String) {
 		if !IsCnResidentId18(value) {
