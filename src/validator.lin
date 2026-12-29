@@ -14,6 +14,11 @@ def Validator {
 		Validator{ errors: ValidationErrors.New() }
 	}
 
+	/// Clears accumulated errors so this `Validator` can be reused without re-allocating.
+	pub fun Reset(var self) {
+		self.errors.Clear()
+	}
+
 	/// Validates that `value` is non-empty after ASCII whitespace trimming.
 	pub fun Required(var self, field: String, value: String) {
 		if !IsRequired(value) {

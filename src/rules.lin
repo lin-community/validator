@@ -4,34 +4,64 @@ import decimal
 import regex
 import url
 
+// GB 11643-1999 ISO 7064:1983 Mod 11-2 weights (17 bytes in .rodata).
+const CN_ID_WEIGHTS: Slice[U8] = b"\x07\x09\x0A\x05\x08\x04\x02\x01\x06\x03\x07\x09\x0A\x05\x08\x04\x02"
+const CN_ID_CHECKS: Slice[U8] = b"10X98765432"
+
+// GB 32100-2015 Mod-31 weights (17 bytes in .rodata).
+const USCC_WEIGHTS: Slice[U8] = b"\x01\x03\x09\x1B\x13\x1A\x10\x11\x14\x1D\x19\x0D\x08\x18\x0A\x1E\x1C"
+
+// Exact powers of 10 in I64 (`10^0` .. `10^18`).
+const POW10_I64: Array[I64, 19] = [
+	1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000,
+	100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000,
+	10000000000000000, 100000000000000000, 1000000000000000000,
+]
+
+// Bitmask of valid GB/T 2260 province codes in 11..=74 (bit `code - 11`):
+// 11..15 (0..4), 21..23 (10..12), 31..37 (20..26), 41..46 (30..35), 50..54 (39..43), 61..65 (50..54), 71 (60).
+const CN_PROV_MASK_LOW: U64 = 0x107C0F8FC7F01C1Fu64
+
+@Inline
+@NoGC
 fun IsAsciiDigit(b: U8) -> Bool {
 	b >= b'0' && b <= b'9'
 }
 
+@Inline
+@NoGC
 fun IsAsciiAlpha(b: U8) -> Bool {
-	(b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
+	let lo = b | 0x20u8
+	lo >= b'a' && lo <= b'z'
 }
 
+@Inline
+@NoGC
 fun IsAsciiAlphaNum(b: U8) -> Bool {
-	IsAsciiAlpha(b) || IsAsciiDigit(b)
+	IsAsciiDigit(b) || IsAsciiAlpha(b)
 }
 
+@Inline
+@NoGC
 fun IsHexDigit(b: U8) -> Bool {
-	IsAsciiDigit(b) || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
+	IsAsciiDigit(b) || ((b | 0x20u8) >= b'a' && (b | 0x20u8) <= b'f')
 }
 
+@Inline
+@NoGC
 fun IsAsciiSpace(b: U8) -> Bool {
-	b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' || b == 0x0Cu8 || b == 0x0Bu8
+	b == b' ' || (b >= 0x09u8 && b <= 0x0Du8)
 }
 
 /// Counts UTF-8 Unicode scalar values (code points) in `s`.
+@NoGC
 pub fun Utf8CharCount(s: String) -> I64 {
-	let n = s.Len()
-	var i = 0
-	var count = 0
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
+	var count: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
-		if (b & 0xC0u8) != 0x80u8 {
+		if (bs[i] & 0xC0u8) != 0x80u8 {
 			count += 1
 		}
 		i += 1
@@ -40,11 +70,13 @@ pub fun Utf8CharCount(s: String) -> I64 {
 }
 
 /// Returns `true` if `s` contains at least one non-whitespace byte.
+@NoGC
 pub fun IsRequired(s: String) -> Bool {
-	var i = 0
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
 	for i < n {
-		if !IsAsciiSpace(s.ByteAt(i)) {
+		if !IsAsciiSpace(bs[i]) {
 			return true
 		}
 		i += 1
@@ -53,16 +85,19 @@ pub fun IsRequired(s: String) -> Bool {
 }
 
 /// Checks whether the UTF-8 character count of `s` is at least `min`.
+@NoGC
 pub fun HasMinLen(s: String, min: I64) -> Bool {
 	Utf8CharCount(s) >= min
 }
 
 /// Checks whether the UTF-8 character count of `s` is at most `max`.
+@NoGC
 pub fun HasMaxLen(s: String, max: I64) -> Bool {
 	Utf8CharCount(s) <= max
 }
 
 /// Checks inclusive `I64` range `[min, max]`.
+@NoGC
 pub fun InRangeI64(value: I64, min: I64, max: I64) -> Bool {
 	min <= max && value >= min && value <= max
 }
@@ -75,14 +110,17 @@ pub fun InRangeDecimalVal(value: decimal.Decimal, min: decimal.Decimal, max: dec
 	value.Cmp(min) != .Less && value.Cmp(max) != .Greater
 }
 
+@Inline
+@NoGC
 fun IsStrictDecimalToken(s: String) -> Bool {
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
 	if n == 0 {
 		return false
 	}
-	var i = 0
+	var i: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if b <= 0x20u8 || b >= 0x7Fu8 {
 			return false
 		}
@@ -92,11 +130,13 @@ fun IsStrictDecimalToken(s: String) -> Bool {
 }
 
 /// Returns `true` if `s` contains no ASCII C0 control characters (`< 0x20`, incl. NUL/CR/LF/TAB) or DEL (`0x7F`).
+@NoGC
 pub fun IsNoControlChars(s: String) -> Bool {
-	var i = 0
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if b < 0x20u8 || b == 0x7Fu8 {
 			return false
 		}
@@ -106,11 +146,13 @@ pub fun IsNoControlChars(s: String) -> Bool {
 }
 
 /// Returns `true` if `s` contains no NUL (`\0`), CR (`\r`), or LF (`\n`) bytes (CRLF/header-injection guard).
+@NoGC
 pub fun IsNoCrlfOrNul(s: String) -> Bool {
-	var i = 0
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if b == 0x00u8 || b == 0x0Du8 || b == 0x0Au8 {
 			return false
 		}
@@ -119,11 +161,185 @@ pub fun IsNoCrlfOrNul(s: String) -> Bool {
 	true
 }
 
+/// Zero-allocation exact small-decimal representation (`sign * mantissa * 10^-scale`),
+/// covering any decimal token with `<= 18` significant digits and no exponent.
+struct FastDec {
+	status: I64 // 0 = ok, 1 = syntax invalid, 2 = needs BigInt decimal fallback
+	neg: Bool
+	mant: I64
+	scale: I64
+}
+
+@NoGC
+fun TryParseFastDec(s: String) -> FastDec {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n == 0 {
+		return FastDec{
+			status: 1
+			neg: false
+			mant: 0
+			scale: 0
+		}
+	}
+	var i: I64 = 0
+	var neg = false
+	if bs[0] == b'-' {
+		neg = true
+		i = 1
+	} else if bs[0] == b'+' {
+		i = 1
+	}
+	if i >= n {
+		return FastDec{
+			status: 1
+			neg: false
+			mant: 0
+			scale: 0
+		}
+	}
+	var mant: I64 = 0
+	var scale: I64 = 0
+	var seenDot = false
+	var digits: I64 = 0
+	var sigDigits: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b >= b'0' && b <= b'9' {
+			let d = (b - b'0') as I64
+			digits += 1
+			if seenDot {
+				scale += 1
+			}
+			if sigDigits > 0 || d != 0 {
+				sigDigits += 1
+				if sigDigits > 18 {
+					return FastDec{
+						status: 2
+						neg: false
+						mant: 0
+						scale: 0
+					}
+				}
+				mant = mant * 10 + d
+			}
+		} else if b == b'.' {
+			if seenDot {
+				return FastDec{
+					status: 1
+					neg: false
+					mant: 0
+					scale: 0
+				}
+			}
+			seenDot = true
+		} else if b == b'e' || b == b'E' {
+			return FastDec{
+				status: 2
+				neg: false
+				mant: 0
+				scale: 0
+			}
+		} else {
+			return FastDec{
+				status: 1
+				neg: false
+				mant: 0
+				scale: 0
+			}
+		}
+		i += 1
+	}
+	if digits == 0 {
+		return FastDec{
+			status: 1
+			neg: false
+			mant: 0
+			scale: 0
+		}
+	}
+	if mant == 0 {
+		return FastDec{
+			status: 0
+			neg: false
+			mant: 0
+			scale: 0
+		}
+	}
+	// Strip trailing fractional zeros to minimize scale difference.
+	for scale > 0 && mant % 10 == 0 {
+		mant = mant / 10
+		scale -= 1
+	}
+	FastDec{
+		status: 0
+		neg: neg
+		mant: mant
+		scale: scale
+	}
+}
+
+/// Exact comparison of two `FastDec` values: returns `-1`, `0`, `1`, or `2` (overflow -> fallback).
+@NoGC
+fun FastDecCmp(a: FastDec, b: FastDec) -> I64 {
+	if a.mant == 0 && b.mant == 0 {
+		return 0
+	}
+	if a.neg != b.neg {
+		return if a.neg { -1 } else { 1 }
+	}
+	var am = a.mant
+	var bm = b.mant
+	let diff = a.scale - b.scale
+	if diff > 0 {
+		if diff > 18 {
+			return 2
+		}
+		let factor = POW10_I64[diff]
+		if bm > 9223372036854775807 / factor {
+			return 2
+		}
+		bm = bm * factor
+	} else if diff < 0 {
+		let adiff = -diff
+		if adiff > 18 {
+			return 2
+		}
+		let factor = POW10_I64[adiff]
+		if am > 9223372036854775807 / factor {
+			return 2
+		}
+		am = am * factor
+	}
+	let magCmp = if am < bm {
+		-1
+	} else if am > bm {
+		1
+	} else {
+		0
+	}
+	if a.neg { -magCmp } else { magCmp }
+}
+
 /// Parses `value`, `min`, and `max` as `decimal.Decimal` and checks inclusive range `[min, max]`.
 /// Rejects strings containing whitespace or control characters (fail-closed against CRLF/NUL injection).
 pub fun InRangeDecimal(value: String, min: String, max: String) -> Bool {
 	if !IsStrictDecimalToken(value) || !IsStrictDecimalToken(min) || !IsStrictDecimalToken(max) {
 		return false
+	}
+	let fv = TryParseFastDec(value)
+	let flo = TryParseFastDec(min)
+	let fhi = TryParseFastDec(max)
+	if fv.status == 1 || flo.status == 1 || fhi.status == 1 {
+		return false
+	}
+	if fv.status == 0 && flo.status == 0 && fhi.status == 0 {
+		let cBounds = FastDecCmp(flo, fhi)
+		let cLo = FastDecCmp(fv, flo)
+		let cHi = FastDecCmp(fv, fhi)
+		if cBounds != 2 && cLo != 2 && cHi != 2 {
+			return cBounds <= 0 && cLo >= 0 && cHi <= 0
+		}
 	}
 	let v = match decimal.Decimal.Parse(value) {
 		.Ok(d) => d
@@ -140,43 +356,41 @@ pub fun InRangeDecimal(value: String, min: String, max: String) -> Bool {
 	InRangeDecimalVal(v, lo, hi)
 }
 
-/// Pragmatic RFC 5321/5322 email validation.
+@Inline
+@NoGC
+fun IsEmailLocalAtomByte(b: U8) -> Bool {
+	if IsAsciiAlphaNum(b) {
+		return true
+	}
+	b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' ||
+		b == b'+' || b == b'-' || b == b'/' || b == b'=' || b == b'?' || b == b'^' || b == b'_' ||
+		b == b'`' || b == b'{' || b == b'|' || b == b'}' || b == b'~'
+}
+
+/// Pragmatic RFC 5321/5322 email validation (zero-allocation single/two-pass byte scan).
+@NoGC
 pub fun IsEmail(s: String) -> Bool {
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
 	if n < 3 || n > 254 {
 		return false
 	}
+	// Scan local part up to '@' while validating bytes, leading/trailing dot, and consecutive dots.
+	if bs[0] == b'.' || bs[0] == b'@' {
+		return false
+	}
 	var atIdx: I64 = -1
-	var i = 0
+	var prevDot = false
+	var i: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if b <= 0x20u8 || b >= 0x7Fu8 {
 			return false
 		}
 		if b == b'@' {
-			if atIdx >= 0 {
-				return false
-			}
 			atIdx = i
+			break
 		}
-		i += 1
-	}
-	if atIdx <= 0 || atIdx > 64 || atIdx >= n - 1 {
-		return false
-	}
-	let local = s[0..atIdx]
-	let domain = s[atIdx + 1..n]
-	if domain.Len() > 253 || domain.Len() < 3 {
-		return false
-	}
-	// Validate local part: no leading/trailing dot, no consecutive dots, allowed atom chars.
-	if local.ByteAt(0) == b'.' || local.ByteAt(local.Len() - 1) == b'.' {
-		return false
-	}
-	var prevDot = false
-	var li = 0
-	for li < local.Len() {
-		let b = local.ByteAt(li)
 		if b == b'.' {
 			if prevDot {
 				return false
@@ -184,37 +398,40 @@ pub fun IsEmail(s: String) -> Bool {
 			prevDot = true
 		} else {
 			prevDot = false
-			let ok = IsAsciiAlphaNum(b) || b == b'!' || b == b'#' || b == b'$' || b == b'%' ||
-				b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'/' ||
-				b == b'=' || b == b'?' || b == b'^' || b == b'_' || b == b'`' || b == b'{' ||
-				b == b'|' || b == b'}' || b == b'~'
-			if !ok {
+			if !IsEmailLocalAtomByte(b) {
 				return false
 			}
 		}
-		li += 1
+		i += 1
 	}
-	// Validate domain labels: at least 2 labels, each 1..63 chars, no leading/trailing '-'.
-	var labelStart = 0
-	var labelCount = 0
-	var lastLabelStart = 0
-	var di = 0
-	let dn = domain.Len()
-	for di <= dn {
-		if di == dn || domain.ByteAt(di) == b'.' {
+	if atIdx <= 0 || atIdx > 64 || prevDot {
+		return false
+	}
+	let domStart = atIdx + 1
+	let dn = n - domStart
+	if dn < 3 || dn > 253 {
+		return false
+	}
+	// Validate domain labels: at least 2 labels, each 1..63 chars, no leading/trailing '-', and TLD >= 2 letters.
+	var labelStart = domStart
+	var labelCount: I64 = 0
+	var lastLabelStart = domStart
+	var di = domStart
+	for di <= n {
+		if di == n || bs[di] == b'.' {
 			let labelLen = di - labelStart
 			if labelLen <= 0 || labelLen > 63 {
 				return false
 			}
-			if domain.ByteAt(labelStart) == b'-' || domain.ByteAt(di - 1) == b'-' {
+			if bs[labelStart] == b'-' || bs[di - 1] == b'-' {
 				return false
 			}
 			lastLabelStart = labelStart
 			labelStart = di + 1
 			labelCount += 1
 		} else {
-			let b = domain.ByteAt(di)
-			if !IsAsciiAlphaNum(b) && b != b'-' {
+			let b = bs[di]
+			if b <= 0x20u8 || b >= 0x7Fu8 || (!IsAsciiAlphaNum(b) && b != b'-') {
 				return false
 			}
 		}
@@ -223,14 +440,13 @@ pub fun IsEmail(s: String) -> Bool {
 	if labelCount < 2 {
 		return false
 	}
-	// TLD must be >= 2 ASCII letters.
-	let tld = domain[lastLabelStart..dn]
-	if tld.Len() < 2 {
+	let tldLen = n - lastLabelStart
+	if tldLen < 2 {
 		return false
 	}
-	var ti = 0
-	for ti < tld.Len() {
-		if !IsAsciiAlpha(tld.ByteAt(ti)) {
+	var ti = lastLabelStart
+	for ti < n {
+		if !IsAsciiAlpha(bs[ti]) {
 			return false
 		}
 		ti += 1
@@ -240,13 +456,27 @@ pub fun IsEmail(s: String) -> Bool {
 
 /// Validates an absolute `http://` or `https://` URL using `lin-community/url`.
 pub fun IsHttpUrl(s: String) -> Bool {
-	let n = s.Len()
-	if n == 0 || n > 2048 {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n < 8 || n > 2048 {
 		return false
 	}
-	var i = 0
+	// Quick zero-alloc scheme prefix reject for non-http(s) URLs.
+	let b0 = bs[0] | 0x20u8
+	let b1 = bs[1] | 0x20u8
+	let b2 = bs[2] | 0x20u8
+	let b3 = bs[3] | 0x20u8
+	if b0 != b'h' || b1 != b't' || b2 != b't' || b3 != b'p' {
+		return false
+	}
+	let b4 = bs[4] | 0x20u8
+	let schemeEnd = if b4 == b's' { 5 } else { 4 }
+	if schemeEnd + 3 >= n || bs[schemeEnd] != b':' || bs[schemeEnd + 1] != b'/' || bs[schemeEnd + 2] != b'/' {
+		return false
+	}
+	var i: I64 = 0
 	for i < n {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if b <= 0x20u8 || b == 0x7Fu8 {
 			return false
 		}
@@ -263,46 +493,46 @@ pub fun IsHttpUrl(s: String) -> Bool {
 	}
 }
 
-/// Strictly validates a dotted-quad IPv4 address (no leading zeros, octets `0..255`).
-pub fun IsIpv4(s: String) -> Bool {
-	let n = s.Len()
+@NoGC
+fun IsIpv4Span(bs: Slice[U8], start: I64, end: I64) -> Bool {
+	let n = end - start
 	if n < 7 || n > 15 {
 		return false
 	}
-	var parts = 0
-	var i = 0
-	for i < n {
+	var parts: I64 = 0
+	var i = start
+	for i < end {
 		if parts >= 4 {
 			return false
 		}
-		let start = i
-		var val = 0
-		for i < n && s.ByteAt(i) != b'.' {
-			let b = s.ByteAt(i)
+		let segStart = i
+		var val: I64 = 0
+		for i < end && bs[i] != b'.' {
+			let b = bs[i]
 			if !IsAsciiDigit(b) {
 				return false
 			}
 			val = val * 10 + (b - b'0') as I64
-			if i - start >= 3 || val > 255 {
+			if i - segStart >= 3 || val > 255 {
 				return false
 			}
 			i += 1
 		}
-		let len = i - start
+		let len = i - segStart
 		if len == 0 {
 			return false
 		}
 		// Reject leading zeros such as "01" or "00".
-		if len > 1 && s.ByteAt(start) == b'0' {
+		if len > 1 && bs[segStart] == b'0' {
 			return false
 		}
 		parts += 1
-		if i < n {
-			if s.ByteAt(i) != b'.' || parts == 4 {
+		if i < end {
+			if bs[i] != b'.' || parts == 4 {
 				return false
 			}
 			i += 1
-			if i == n {
+			if i == end {
 				return false
 			}
 		}
@@ -310,22 +540,76 @@ pub fun IsIpv4(s: String) -> Bool {
 	parts == 4
 }
 
-/// Strictly validates an RFC 4291 IPv6 address (supports `::` compression and embedded IPv4 tail).
-pub fun IsIpv6(s: String) -> Bool {
-	let n = s.Len()
+/// Strictly validates a dotted-quad IPv4 address (no leading zeros, octets `0..255`).
+@NoGC
+pub fun IsIpv4(s: String) -> Bool {
+	let bs = s.Bytes()
+	IsIpv4Span(bs, 0, bs.Len())
+}
+
+@NoGC
+fun CountIpv6GroupsSpan(bs: Slice[U8], start: I64, end: I64, allowIpv4Tail: Bool) -> I64 {
+	if start >= end {
+		return 0
+	}
+	if bs[start] == b':' || bs[end - 1] == b':' {
+		return -1
+	}
+	var groups: I64 = 0
+	var i = start
+	for i < end {
+		let segStart = i
+		var hasDot = false
+		for i < end && bs[i] != b':' {
+			if bs[i] == b'.' {
+				hasDot = true
+			}
+			i += 1
+		}
+		let segLen = i - segStart
+		if segLen == 0 {
+			return -1
+		}
+		if hasDot {
+			if !allowIpv4Tail || i != end || !IsIpv4Span(bs, segStart, i) {
+				return -1
+			}
+			groups += 2
+		} else {
+			if segLen > 4 {
+				return -1
+			}
+			var k = segStart
+			for k < i {
+				if !IsHexDigit(bs[k]) {
+					return -1
+				}
+				k += 1
+			}
+			groups += 1
+		}
+		if i < end {
+			i += 1
+		}
+	}
+	groups
+}
+
+@NoGC
+fun IsIpv6Span(bs: Slice[U8], start: I64, end: I64) -> Bool {
+	let n = end - start
 	if n < 2 || n > 45 {
 		return false
 	}
-	// Reject triple colon or invalid characters early.
 	var hasDouble = false
 	var doublePos: I64 = -1
-	var i = 0
-	for i < n {
-		let b = s.ByteAt(i)
+	var i = start
+	for i < end {
+		let b = bs[i]
 		if !IsHexDigit(b) && b != b':' && b != b'.' {
 			return false
 		}
-		if b == b':' && i + 1 < n && s.ByteAt(i + 1) == b':' {
+		if b == b':' && i + 1 < end && bs[i + 1] == b':' {
 			if hasDouble {
 				return false
 			}
@@ -337,78 +621,38 @@ pub fun IsIpv6(s: String) -> Bool {
 		i += 1
 	}
 	if hasDouble {
-		let left = s[0..doublePos]
-		let right = s[doublePos + 2..n]
-		if left.StartsWith(":") || left.EndsWith(":") || right.StartsWith(":") || right.EndsWith(":") {
+		let rStart = doublePos + 2
+		if (doublePos > start && (bs[start] == b':' || bs[doublePos - 1] == b':')) ||
+				(rStart < end && (bs[rStart] == b':' || bs[end - 1] == b':')) {
 			return false
 		}
-		let lg = CountIpv6Groups(left, false)
-		let rg = CountIpv6Groups(right, true)
+		let lg = CountIpv6GroupsSpan(bs, start, doublePos, false)
+		let rg = CountIpv6GroupsSpan(bs, rStart, end, true)
 		if lg < 0 || rg < 0 {
 			return false
 		}
 		lg + rg < 8
 	} else {
-		let groups = CountIpv6Groups(s, true)
-		groups == 8
+		CountIpv6GroupsSpan(bs, start, end, true) == 8
 	}
 }
 
-fun CountIpv6Groups(part: String, allowIpv4Tail: Bool) -> I64 {
-	let n = part.Len()
-	if n == 0 {
-		return 0
-	}
-	if part.ByteAt(0) == b':' || part.ByteAt(n - 1) == b':' {
-		return -1
-	}
-	var groups = 0
-	var i = 0
-	for i < n {
-		let start = i
-		var hasDot = false
-		for i < n && part.ByteAt(i) != b':' {
-			if part.ByteAt(i) == b'.' {
-				hasDot = true
-			}
-			i += 1
-		}
-		let seg = part[start..i]
-		if seg.Len() == 0 {
-			return -1
-		}
-		if hasDot {
-			if !allowIpv4Tail || i != n || !IsIpv4(seg) {
-				return -1
-			}
-			groups += 2
-		} else {
-			if seg.Len() > 4 {
-				return -1
-			}
-			var k = 0
-			for k < seg.Len() {
-				if !IsHexDigit(seg.ByteAt(k)) {
-					return -1
-				}
-				k += 1
-			}
-			groups += 1
-		}
-		if i < n {
-			i += 1
-		}
-	}
-	groups
+/// Strictly validates an RFC 4291 IPv6 address (supports `::` compression and embedded IPv4 tail).
+@NoGC
+pub fun IsIpv6(s: String) -> Bool {
+	let bs = s.Bytes()
+	IsIpv6Span(bs, 0, bs.Len())
 }
 
 /// Validates an IPv4 (`/0..32`) or IPv6 (`/0..128`) CIDR block.
+@NoGC
 pub fun IsCidr(s: String) -> Bool {
+	let bs = s.Bytes()
+	let n = bs.Len()
 	var slash: I64 = -1
-	var i = 0
-	let n = s.Len()
+	var i: I64 = 0
 	for i < n {
-		if s.ByteAt(i) == b'/' {
+		if bs[i] == b'/' {
 			if slash >= 0 {
 				return false
 			}
@@ -419,77 +663,83 @@ pub fun IsCidr(s: String) -> Bool {
 	if slash <= 0 || slash >= n - 1 {
 		return false
 	}
-	let addr = s[0..slash]
-	let prefixStr = s[slash + 1..n]
-	if prefixStr.Len() == 0 || prefixStr.Len() > 3 {
+	let pStart = slash + 1
+	let pLen = n - pStart
+	if pLen == 0 || pLen > 3 {
 		return false
 	}
-	if prefixStr.Len() > 1 && prefixStr.ByteAt(0) == b'0' {
+	if pLen > 1 && bs[pStart] == b'0' {
 		return false
 	}
-	var prefix = 0
-	var k = 0
-	for k < prefixStr.Len() {
-		let b = prefixStr.ByteAt(k)
+	var prefix: I64 = 0
+	var k = pStart
+	for k < n {
+		let b = bs[k]
 		if !IsAsciiDigit(b) {
 			return false
 		}
 		prefix = prefix * 10 + (b - b'0') as I64
 		k += 1
 	}
-	if IsIpv4(addr) {
+	if IsIpv4Span(bs, 0, slash) {
 		return prefix <= 32
 	}
-	if IsIpv6(addr) {
+	if IsIpv6Span(bs, 0, slash) {
 		return prefix <= 128
 	}
 	false
 }
 
 /// Strictly validates a canonical 36-character UUID (`8-4-4-4-12` hex digits).
+@NoGC
 pub fun IsUuid(s: String) -> Bool {
-	if s.Len() != 36 {
+	let bs = s.Bytes()
+	if bs.Len() != 36 {
 		return false
 	}
-	var i = 0
+	var i: I64 = 0
 	for i < 36 {
-		let b = s.ByteAt(i)
+		let b = bs[i]
 		if i == 8 || i == 13 || i == 18 || i == 23 {
 			if b != b'-' {
 				return false
 			}
-		} else {
-			if !IsHexDigit(b) {
-				return false
-			}
+		} else if !IsHexDigit(b) {
+			return false
 		}
 		i += 1
 	}
 	true
 }
 
+@Inline
+@NoGC
 fun IsLeapYear(year: I64) -> Bool {
 	(year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
+@Inline
+@NoGC
 fun DaysInMonth(year: I64, month: I64) -> I64 {
-	if month == 1 || month == 3 || month == 5 || month == 7 || month == 8 || month == 10 || month == 12 {
-		return 31
+	if month == 2 {
+		return if IsLeapYear(year) { 29 } else { 28 }
 	}
 	if month == 4 || month == 6 || month == 9 || month == 11 {
 		return 30
 	}
-	if month == 2 {
-		return if IsLeapYear(year) { 29 } else { 28 }
+	if month >= 1 && month <= 12 {
+		return 31
 	}
 	0
 }
 
-fun ParseFixedDigits(s: String, start: I64, count: I64) -> I64 {
-	var val = 0
-	var i = 0
+@Inline
+@NoGC
+fun ParseFixedDigitsBytes(bs: Slice[U8], start: I64, count: I64) -> I64 {
+	var val: I64 = 0
+	var i: I64 = 0
 	for i < count {
-		let b = s.ByteAt(start + i)
+		let b = bs[start + i]
 		if !IsAsciiDigit(b) {
 			return -1
 		}
@@ -500,77 +750,77 @@ fun ParseFixedDigits(s: String, start: I64, count: I64) -> I64 {
 }
 
 /// Validates an ISO-8601 calendar date (`YYYY-MM-DD`) including Gregorian leap-year rules.
+@NoGC
 pub fun IsIsoDate(s: String) -> Bool {
-	if s.Len() != 10 {
+	let bs = s.Bytes()
+	if bs.Len() != 10 {
 		return false
 	}
-	if s.ByteAt(4) != b'-' || s.ByteAt(7) != b'-' {
+	if bs[4] != b'-' || bs[7] != b'-' {
 		return false
 	}
-	let year = ParseFixedDigits(s, 0, 4)
-	let month = ParseFixedDigits(s, 5, 2)
-	let day = ParseFixedDigits(s, 8, 2)
+	let year = ParseFixedDigitsBytes(bs, 0, 4)
+	let month = ParseFixedDigitsBytes(bs, 5, 2)
+	let day = ParseFixedDigitsBytes(bs, 8, 2)
 	if year < 1 || month < 1 || month > 12 || day < 1 {
 		return false
 	}
 	day <= DaysInMonth(year, month)
 }
 
-/// Validates a payment card number using the ISO/IEC 7812 Luhn mod-10 checksum.
+/// Validates a payment card number using the ISO/IEC 7812 Luhn mod-10 checksum (zero-allocation reverse scan).
 /// Spaces and hyphens are ignored; normalized digit count must be `12..19`.
+@NoGC
 pub fun IsLuhnCard(s: String) -> Bool {
-	let digits: List[I64] = []
-	var i = 0
-	let n = s.Len()
-	for i < n {
-		let b = s.ByteAt(i)
+	let bs = s.Bytes()
+	var i = bs.Len() - 1
+	var count: I64 = 0
+	var sum: I64 = 0
+	var double = false
+	for i >= 0 {
+		let b = bs[i]
 		if b == b' ' || b == b'-' {
-			i += 1
+			i -= 1
 			continue
 		}
 		if !IsAsciiDigit(b) {
 			return false
 		}
-		digits.Push((b - b'0') as I64)
-		i += 1
-	}
-	let count = digits.Len()
-	if count < 12 || count > 19 {
-		return false
-	}
-	var sum = 0
-	var double = false
-	var j = count - 1
-	for j >= 0 {
-		var d = digits.Get(j) ?? 0
+		var d = (b - b'0') as I64
 		if double {
 			d = d * 2
 			if d > 9 {
-				d = d - 9
+				d -= 9
 			}
 		}
-		sum = sum + d
+		sum += d
 		double = !double
-		j -= 1
+		count += 1
+		if count > 19 {
+			return false
+		}
+		i -= 1
 	}
-	sum % 10 == 0
+	count >= 12 && sum % 10 == 0
 }
 
 /// Validates a Mainland China mobile phone number (`1[3-9]\d{9}`).
+@NoGC
 pub fun IsCnMobile(s: String) -> Bool {
-	if s.Len() != 11 {
+	let bs = s.Bytes()
+	if bs.Len() != 11 {
 		return false
 	}
-	if s.ByteAt(0) != b'1' {
+	if bs[0] != b'1' {
 		return false
 	}
-	let second = s.ByteAt(1)
+	let second = bs[1]
 	if second < b'3' || second > b'9' {
 		return false
 	}
-	var i = 2
+	var i: I64 = 2
 	for i < 11 {
-		if !IsAsciiDigit(s.ByteAt(i)) {
+		if !IsAsciiDigit(bs[i]) {
 			return false
 		}
 		i += 1
@@ -579,21 +829,23 @@ pub fun IsCnMobile(s: String) -> Bool {
 }
 
 /// Validates an ITU-T E.164 international phone number (`+[1-9][0-9]{6,14}`).
+@NoGC
 pub fun IsE164Phone(s: String) -> Bool {
-	let n = s.Len()
+	let bs = s.Bytes()
+	let n = bs.Len()
 	if n < 8 || n > 16 {
 		return false
 	}
-	if s.ByteAt(0) != b'+' {
+	if bs[0] != b'+' {
 		return false
 	}
-	let first = s.ByteAt(1)
+	let first = bs[1]
 	if first < b'1' || first > b'9' {
 		return false
 	}
-	var i = 2
+	var i: I64 = 2
 	for i < n {
-		if !IsAsciiDigit(s.ByteAt(i)) {
+		if !IsAsciiDigit(bs[i]) {
 			return false
 		}
 		i += 1
@@ -601,114 +853,113 @@ pub fun IsE164Phone(s: String) -> Bool {
 	true
 }
 
+@Inline
+@NoGC
 fun IsValidCnProvinceCode(code: I64) -> Bool {
 	// Official GB/T 2260 2-digit provincial administrative codes (incl. HK/MO/TW).
-	code == 11 || code == 12 || code == 13 || code == 14 || code == 15 || code == 21 ||
-		code == 22 || code == 23 || code == 31 || code == 32 || code == 33 || code == 34 ||
-		code == 35 || code == 36 || code == 37 || code == 41 || code == 42 || code == 43 ||
-		code == 44 || code == 45 || code == 46 || code == 50 || code == 51 || code == 52 ||
-		code == 53 || code == 54 || code == 61 || code == 62 || code == 63 || code == 64 ||
-		code == 65 || code == 71 || code == 81 || code == 82 || code == 83
+	if code >= 11 && code <= 74 {
+		return ((CN_PROV_MASK_LOW >> ((code - 11) as U64)) & 1u64) != 0u64
+	}
+	code >= 81 && code <= 83
 }
 
 /// Validates an 18-digit Mainland China Resident Identity Number (GB 11643-1999):
 /// province code, real Gregorian birth date (leap-year aware), and ISO 7064 Mod 11-2 checksum.
+@NoGC
 pub fun IsCnResidentId18(s: String) -> Bool {
-	if s.Len() != 18 {
+	let bs = s.Bytes()
+	if bs.Len() != 18 {
 		return false
 	}
-	// First 17 characters must be ASCII digits.
-	var i = 0
-	for i < 17 {
-		if !IsAsciiDigit(s.ByteAt(i)) {
+	// Single-pass digit validation + weighted ISO 7064 Mod 11-2 sum using .rodata LUT.
+	var sum: I64 = 0
+	var k: I64 = 0
+	for k < 17 {
+		let b = bs[k]
+		if !IsAsciiDigit(b) {
 			return false
 		}
-		i += 1
-	}
-	let prov = ParseFixedDigits(s, 0, 2)
-	if !IsValidCnProvinceCode(prov) {
-		return false
-	}
-	let year = ParseFixedDigits(s, 6, 4)
-	let month = ParseFixedDigits(s, 10, 2)
-	let day = ParseFixedDigits(s, 12, 2)
-	if year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 {
-		return false
-	}
-	if day > DaysInMonth(year, month) {
-		return false
-	}
-	// ISO 7064:1983 Mod 11-2 weights and check digits.
-	let weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
-	let checkChars = "10X98765432"
-	var sum = 0
-	var k = 0
-	for k < 17 {
-		let d = (s.ByteAt(k) - b'0') as I64
-		let w = weights.Get(k) ?? 0
-		sum = sum + d * w
+		sum += (b - b'0') as I64 * CN_ID_WEIGHTS[k] as I64
 		k += 1
 	}
-	let expected = checkChars.ByteAt(sum % 11)
-	var actual = s.ByteAt(17)
+	let expected = CN_ID_CHECKS[sum % 11]
+	var actual = bs[17]
 	if actual == b'x' {
 		actual = b'X'
 	}
-	actual == expected
+	if actual != expected {
+		return false
+	}
+	let prov = (bs[0] - b'0') as I64 * 10 + (bs[1] - b'0') as I64
+	if !IsValidCnProvinceCode(prov) {
+		return false
+	}
+	let year = (bs[6] - b'0') as I64 * 1000 + (bs[7] - b'0') as I64 * 100 + (bs[8] - b'0') as I64 * 10 +
+		(bs[9] - b'0') as I64
+	let month = (bs[10] - b'0') as I64 * 10 + (bs[11] - b'0') as I64
+	let day = (bs[12] - b'0') as I64 * 10 + (bs[13] - b'0') as I64
+	if year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 {
+		return false
+	}
+	day <= DaysInMonth(year, month)
 }
 
+/// O(1) GB 32100-2015 alphabet index (`0..30`), excluding I, O, S, V, Z.
+@Inline
+@NoGC
 fun UsccCharIndex(b: U8) -> I64 {
-	// GB 32100-2015 alphabet excludes I, O, S, V, Z.
-	let alphabet = "0123456789ABCDEFGHJKLMNPQRTUWXY"
-	var i = 0
-	for i < 31 {
-		if alphabet.ByteAt(i) == b {
-			return i
-		}
-		i += 1
+	if b >= b'0' && b <= b'9' {
+		return (b - b'0') as I64
+	}
+	if b >= b'A' && b <= b'H' {
+		return 10 + (b - b'A') as I64
+	}
+	if b >= b'J' && b <= b'N' {
+		return 18 + (b - b'J') as I64
+	}
+	if b >= b'P' && b <= b'R' {
+		return 23 + (b - b'P') as I64
+	}
+	if b == b'T' || b == b'U' {
+		return 26 + (b - b'T') as I64
+	}
+	if b >= b'W' && b <= b'Y' {
+		return 28 + (b - b'W') as I64
 	}
 	-1
 }
 
 /// Validates an 18-character China Unified Social Credit Code (GB 32100-2015) with Mod-31 checksum.
+@NoGC
 pub fun IsCnUscc18(s: String) -> Bool {
-	if s.Len() != 18 {
+	let bs = s.Bytes()
+	if bs.Len() != 18 {
 		return false
 	}
-	let regDept = s.ByteAt(0)
-	let orgCat = s.ByteAt(1)
-	// Registration department code (pos 0): 1..9 or A, N, Y.
+	let regDept = bs[0]
 	let validDept = (regDept >= b'1' && regDept <= b'9') || regDept == b'A' || regDept == b'N' || regDept == b'Y'
 	if !validDept {
 		return false
 	}
-	// Organization category code (pos 1): 1..9 or A..Y (validated against alphabet below).
-	if UsccCharIndex(orgCat) < 1 {
+	if UsccCharIndex(bs[1]) < 1 {
 		return false
 	}
-	// Administrative division code (pos 2..7) must be digits.
-	var di = 2
-	for di < 8 {
-		if !IsAsciiDigit(s.ByteAt(di)) {
+	var sum: I64 = 0
+	var i: I64 = 0
+	for i < 17 {
+		let b = bs[i]
+		if i >= 2 && i < 8 && !IsAsciiDigit(b) {
 			return false
 		}
-		di += 1
-	}
-	let weights = [1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28]
-	var sum = 0
-	var i = 0
-	for i < 17 {
-		let idx = UsccCharIndex(s.ByteAt(i))
+		let idx = UsccCharIndex(b)
 		if idx < 0 {
 			return false
 		}
-		let w = weights.Get(i) ?? 0
-		sum = sum + idx * w
+		sum += idx * USCC_WEIGHTS[i] as I64
 		i += 1
 	}
 	let checkIdx = (31 - sum % 31) % 31
-	let actualIdx = UsccCharIndex(s.ByteAt(17))
-	actualIdx == checkIdx
+	UsccCharIndex(bs[17]) == checkIdx
 }
 
 /// Compiles `pattern` with `lin-community/regex` and returns whether it matches `s`.

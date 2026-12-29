@@ -361,3 +361,54 @@ fun TestConcurrentValidatorRace(t: ^testing.Test) {
 	}
 	t.Assert(allOk)
 }
+
+@Test
+fun TestDecimalFastPathParityAndValidatorResetFormatInto(t: ^testing.Test) {
+	// Verify FastDec + fallback parity across negatives, zeros, huge (>18 digit) decimals, and scientific notation.
+	t.Assert(InRangeDecimal("-0.00", "0", "0.0"))
+	t.Assert(InRangeDecimal("-5.25", "-10.5", "-1.0"))
+	t.Assert(!InRangeDecimal("-10.51", "-10.5", "-1.0"))
+	t.Assert(InRangeDecimal("0.00000000000000000001", "0", "1"))
+	t.Assert(InRangeDecimal("123456789012345678901234567890.5", "0", "999999999999999999999999999999"))
+	t.Assert(!InRangeDecimal("123456789012345678901234567890.5", "0", "123456789012345678901234567890.4"))
+	t.Assert(InRangeDecimal("1e2", "50", "150"))
+	t.Assert(!InRangeDecimal("1.2.3", "0", "10"))
+	t.Assert(!InRangeDecimal("+", "0", "10"))
+	t.Assert(!InRangeDecimal("-", "-10", "10"))
+	t.Assert(!InRangeDecimal("5", "10", "1")) // min > max
+
+	// Verify GB/T 2260 province code bitmask matches every single official code 00..99!
+	let validProvs: List[I64] = [
+		11, 12, 13, 14, 15, 21, 22, 23, 31, 32, 33, 34, 35, 36, 37, 41, 42, 43, 44, 45, 46, 50, 51,
+		52, 53, 54, 61, 62, 63, 64, 65, 71, 81, 82, 83,
+	]
+	var code: I64 = 0
+	for code < 100 {
+		var want = false
+		var vi: I64 = 0
+		for vi < validProvs.Len() {
+			if validProvs[vi] == code {
+				want = true
+				break
+			}
+			vi += 1
+		}
+		t.Equal(IsValidCnProvinceCode(code), want, "province code " + code.ToString())
+		code += 1
+	}
+
+	// Verify Validator.Reset() and ValidationErrors.Clear() / FormatInto().
+	var v = Validator.New()
+	v.Required("a", "")
+	v.Email("b", "bad")
+	t.Equal(v.Errors().Len(), 2)
+	let sb = StringBuilder.WithCapacity(64)
+	sb.Append("ERR:")
+	v.Errors().FormatInto(sb)
+	t.Equal(sb.Build(), "ERR:" + v.Errors().ToString())
+	v.Reset()
+	t.Assert(v.IsValid())
+	t.Equal(v.Errors().Len(), 0)
+	v.Email("b", "ok@example.com")
+	t.Assert(v.IsValid())
+}

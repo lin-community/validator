@@ -25,3 +25,31 @@ fun BenchValidateFormPipeline(b: ^testing.Bench) {
 		b.Keep(v.IsValid())
 	}
 }
+
+@Bench
+fun BenchValidateCnUscc18(b: ^testing.Bench) {
+	let sample = "91350100M000100Y43"
+	b.SetBytes(sample.Len())
+	b.Iter { =>
+		let ok = IsCnUscc18(sample)
+		b.Keep(ok)
+	}
+}
+
+@Bench
+fun BenchValidateLuhnCard(b: ^testing.Bench) {
+	let sample = "4532 0151 1283 0366"
+	b.SetBytes(sample.Len())
+	b.Iter { =>
+		let ok = IsLuhnCard(sample)
+		b.Keep(ok)
+	}
+}
+
+@Bench
+fun BenchValidateRangeDecimal(b: ^testing.Bench) {
+	b.Iter { =>
+		let ok = InRangeDecimal("42.50", "0.01", "1000.00")
+		b.Keep(ok)
+	}
+}

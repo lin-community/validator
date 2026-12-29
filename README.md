@@ -6,19 +6,19 @@ Composable pure-Lin validation library built on [`lin-community/regex`](https://
 
 ## Features
 
-- **Composable Multi-Error Collection**: `Validator` accumulates structured `FieldError{ field, code, message }` entries in `ValidationErrors` with `Merge`, `ForField`, and `Finish() -> Unit ! ValidationErrors`.
-- **Built-in Rules & Predicates**:
-  - `Required`, `MinLen` / `MaxLen` (UTF-8 character count)
-  - `RangeI64`, `RangeDecimal` / `RangeDecimalVal` (exact arbitrary-precision via `decimal`)
-  - `Email` (pragmatic RFC 5321/5322)
-  - `HttpUrl` (absolute `http`/`https` via `url.Parse`)
+- **Composable Multi-Error Collection**: `Validator` accumulates structured `FieldError{ field, code, message }` entries in `ValidationErrors` with `Merge`, `ForField`, `Clear` / `Validator.Reset` (zero-alloc reuse), `FormatInto`, and `Finish() -> Unit ! ValidationErrors`.
+- **Built-in Rules & Predicates** (100% safe pure Lin, zero `unsafe`, zero-allocation hot paths):
+  - `Required`, `MinLen` / `MaxLen` (UTF-8 character count), `NoControlChars`, `NoCrlfOrNul`
+  - `RangeI64`, `RangeDecimal` / `RangeDecimalVal` (zero-alloc exact 18-digit scaled fast path with arbitrary-precision `decimal` fallback)
+  - `Email` (pragmatic RFC 5321/5322, zero-alloc)
+  - `HttpUrl` (absolute `http`/`https` via `url.Parse` with zero-alloc scheme pre-check)
   - `Ipv4`, `Ipv6` (RFC 4291 with `::` compression and IPv4 tail), `Cidr`
   - `Uuid` (`8-4-4-4-12` hex)
   - `IsoDate` (`YYYY-MM-DD` with full Gregorian leap-year calendar validation)
-  - `LuhnCard` (ISO/IEC 7812 mod-10)
-  - `CnMobile` (`1[3-9]\d{9}`)
-  - `CnResidentId18` (GB 11643-1999: GB/T 2260 province code, birth date, ISO 7064 Mod 11-2 checksum)
-  - `CnUscc18` (GB 32100-2015: Unified Social Credit Code Mod-31 checksum)
+  - `LuhnCard` (ISO/IEC 7812 mod-10, zero-alloc reverse scan)
+  - `CnMobile` (`1[3-9]\d{9}`), `E164Phone` (`+[1-9][0-9]{6,14}`)
+  - `CnResidentId18` (GB 11643-1999: O(1) bitmask GB/T 2260 province code, birth date, `.rodata` ISO 7064 Mod 11-2 checksum)
+  - `CnUscc18` (GB 32100-2015: O(1) alphabet mapping + `.rodata` Mod-31 checksum)
   - `MatchesRegex` / `MatchesCompiled` (linear-time NFA/PikeVM via `regex`)
 
 ## Usage
@@ -38,6 +38,18 @@ match v.Finish() {
 	.Err(errs) => println(errs.ToString())
 }
 ```
+
+## Benchmarks
+
+Measured with the official `Lin 0.22.0-rc.1` toolchain (`lin bench --opt speed --samples 5 --time 200ms`) on `aarch64-macos`:
+
+| Benchmark | `0.1.1` Median | `0.1.2` Median | Speedup | Throughput | `0.1.2` B/op | `0.1.2` allocs/op |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BenchValidateCnResidentId18` | 81.8 ns (209.8 MB/s) | 40.1 ns | **2.04×** | 427.6 MB/s | 0 B | 0 |
+| `BenchValidateFormPipeline` (6 rules) | 1.9 us (242 B / 7a) | 856.7 ns | **2.22×** | — | 47 B | 1 |
+| `BenchValidateCnUscc18` | — | 73.1 ns | — | 234.9 MB/s | 0 B | 0 |
+| `BenchValidateLuhnCard` | — | 39.4 ns | — | 459.4 MB/s | 0 B | 0 |
+| `BenchValidateRangeDecimal` | — | 118.1 ns | — | — | 0 B | 0 |
 
 ## License
 

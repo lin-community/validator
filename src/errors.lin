@@ -53,6 +53,11 @@ def ValidationErrors {
 		}
 	}
 
+	/// Clears all collected errors while retaining backing capacity for reuse.
+	pub fun Clear(var self) {
+		self.errors.Clear()
+	}
+
 	pub fun IsEmpty(self) -> Bool {
 		self.errors.Len() == 0
 	}
@@ -97,21 +102,30 @@ def ValidationErrors {
 		out
 	}
 
+	/// Appends formatted validation errors directly into `sb`.
+	pub fun FormatInto(self, sb: StringBuilder) {
+		let n = self.errors.Len()
+		var i = 0
+		for i < n {
+			if i > 0 {
+				sb.Append("; ")
+			}
+			let e = self.errors[i]
+			sb.Append(e.field)
+			sb.Append(" [")
+			sb.Append(e.code)
+			sb.Append("]: ")
+			sb.Append(e.message)
+			i += 1
+		}
+	}
+
 	pub fun ToString(self) -> String {
 		if self.errors.Len() == 0 {
 			return ""
 		}
-		let sb = StringBuilder.New()
-		var i = 0
-		for i < self.errors.Len() {
-			if i > 0 {
-				sb.Append("; ")
-			}
-			if let .Some(e) = self.errors.Get(i) {
-				sb.Append(e.ToString())
-			}
-			i += 1
-		}
+		let sb = StringBuilder.WithCapacity(self.errors.Len() * 48)
+		self.FormatInto(sb)
 		sb.Build()
 	}
 }
