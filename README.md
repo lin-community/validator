@@ -39,17 +39,26 @@ match v.Finish() {
 }
 ```
 
+## Installation
+
+Requires **Lin `>=0.22.0`**.
+
+```toml
+[dependencies]
+"lin-community/validator" = ">=0.1.4"
+```
+
 ## Benchmarks
 
-Measured with the official `Lin 0.22.0-rc.1` toolchain (`lin bench --opt speed --samples 5 --time 200ms`) on `aarch64-macos`:
+Measured with the official `Lin 0.22.0` toolchain (`lin bench --opt speed --time 100ms --samples 3 .`) on `aarch64-macos` (`0 unsafe`, `<= 360L` per module across `rules.lin`, `rules_net.lin`, `rules_id.lin`):
 
-| Benchmark | `0.1.1` Median | `0.1.2` Median | Speedup | Throughput | `0.1.2` B/op | `0.1.2` allocs/op |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `BenchValidateCnResidentId18` | 81.8 ns (209.8 MB/s) | 40.1 ns | **2.04×** | 427.6 MB/s | 0 B | 0 |
-| `BenchValidateFormPipeline` (6 rules) | 1.9 us (242 B / 7a) | 856.7 ns | **2.22×** | — | 47 B | 1 |
-| `BenchValidateCnUscc18` | — | 73.1 ns | — | 234.9 MB/s | 0 B | 0 |
-| `BenchValidateLuhnCard` | — | 39.4 ns | — | 459.4 MB/s | 0 B | 0 |
-| `BenchValidateRangeDecimal` | — | 118.1 ns | — | — | 0 B | 0 |
+| Benchmark | Median | Throughput | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: |
+| `BenchValidateCnResidentId18` | `45.8 ns` | `374.9 MB/s` | `0 B` | `0` |
+| `BenchValidateFormPipeline` (6 rules) | `738.9 ns` | — | `48 B` | `1` |
+| `BenchValidateCnUscc18` | `82.6 ns` | `207.8 MB/s` | `0 B` | `0` |
+| `BenchValidateLuhnCard` | `42.6 ns` | `425.4 MB/s` | `0 B` | `0` |
+| `BenchValidateRangeDecimal` | `133.6 ns` | — | `0 B` | `0` |
 
 ## License
 

@@ -39,17 +39,26 @@ match v.Finish() {
 }
 ```
 
+## 安装
+
+要求 **Lin `>=0.22.0`**。
+
+```toml
+[dependencies]
+"lin-community/validator" = ">=0.1.4"
+```
+
 ## 性能基准
 
-测于官方 `Lin 0.22.0-rc.1`（`aarch64-macos`，`lin bench --opt speed --samples 5 --time 200ms`）：
+测于官方 `Lin 0.22.0`（`aarch64-macos`，`lin bench --opt speed --time 100ms --samples 3 .`，零 `unsafe`，按 `rules.lin` / `rules_net.lin` / `rules_id.lin` 拆分且均 `<= 360L`）：
 
-| 基准项 | `0.1.1` 中位数 | `0.1.2` 中位数 | 加速比 | 吞吐 | `0.1.2` B/op | `0.1.2` allocs/op |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `BenchValidateCnResidentId18` | 81.8 ns (209.8 MB/s) | 40.1 ns | **2.04×** | 427.6 MB/s | 0 B | 0 |
-| `BenchValidateFormPipeline`（6 项组合） | 1.9 us (242 B / 7a) | 856.7 ns | **2.22×** | — | 47 B | 1 |
-| `BenchValidateCnUscc18` | — | 73.1 ns | — | 234.9 MB/s | 0 B | 0 |
-| `BenchValidateLuhnCard` | — | 39.4 ns | — | 459.4 MB/s | 0 B | 0 |
-| `BenchValidateRangeDecimal` | — | 118.1 ns | — | — | 0 B | 0 |
+| 基准项 | 中位数 | 吞吐 | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: |
+| `BenchValidateCnResidentId18` | `45.8 ns` | `374.9 MB/s` | `0 B` | `0` |
+| `BenchValidateFormPipeline`（6 项组合） | `738.9 ns` | — | `48 B` | `1` |
+| `BenchValidateCnUscc18` | `82.6 ns` | `207.8 MB/s` | `0 B` | `0` |
+| `BenchValidateLuhnCard` | `42.6 ns` | `425.4 MB/s` | `0 B` | `0` |
+| `BenchValidateRangeDecimal` | `133.6 ns` | — | `0 B` | `0` |
 
 ## 许可证
 

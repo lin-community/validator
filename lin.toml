@@ -1,6 +1,6 @@
 [package]
 name = "validator"
-version = "0.1.3"
+version = "0.1.4"
 lin = ">=0.22.0"
 entry = "src"
 description = "Composable pure-Lin field validator with structured multi-error collection and built-in rules for Email, HTTP URL, IPv4/IPv6/CIDR, UUID, leap-year ISO Date, Luhn, Decimal ranges, Regex, China Mobile, GB 11643-1999 Resident ID, and GB 32100-2015 USCC."
